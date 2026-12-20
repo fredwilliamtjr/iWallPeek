@@ -116,3 +116,34 @@ video.desktop { display: block; width: 100vw; height: 100vh; object-fit: cover; 
 .photo:has(video) { background: #08090a; padding: 0; }
 .photo video { width: 100%; height: 100%; object-fit: contain; }
 #video-credit { margin-top: 5px; }
+
+/* Galeria */
+[data-section="gallery"] { gap: 14px; }
+#search, #imports { display: grid; gap: 12px; }
+#query { flex: 1; min-width: 100px; color: inherit; font: inherit; border: 1px solid var(--control-line); background: var(--control); border-radius: 7px; padding: 7px 10px; user-select: text; }
+.segmented { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--hover); }
+.segmented button { background: transparent; border-color: transparent; }
+.segmented [aria-pressed="true"] { background: var(--control); color: var(--accent); border-color: var(--line); font-weight: 600; }
+#watch { display: grid; grid-template-columns: 52% 1fr; gap: 16px; align-items: center; }
+#clip-preview { height: auto; aspect-ratio: 16/9; padding: 0; }
+#clip-info { display: flex; flex-direction: column; align-items: start; gap: 9px; min-width: 0; }
+#clip-title, #clip-credit { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+#clip-title { font-size: 16px; }
+#pages { min-height: 18px; }
+#cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(192px, 1fr)); gap: 18px 14px; }
+.card { min-width: 0; position: relative; }
+.pick { text-align: left; display: block; width: 100%; background: transparent; border: 0; padding: 0; }
+.cover { display: block; position: relative; border-radius: 9px; overflow: hidden; background: var(--photo); aspect-ratio: 16 / 9; }
+.cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.clip-meta { position: absolute; bottom: 7px; left: 7px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.clip-meta:empty { display: none; }
+.heart { display: grid; place-items: center; padding: 0; width: 29px; height: 29px; }
+.card .heart, .remove { position: absolute; top: 7px; right: 7px; border-radius: 50%; }
+.card .heart, .remove, .clip-meta { background: rgba(12, 15, 20, 0.78); color: white; border: 0; }
+.clip-meta { border-radius: 5px; padding: 3px 6px; }
+.remove { right: auto; left: 7px; font-size: 20px; width: 29px; height: 29px; padding: 0; }
+.heart[aria-pressed="true"] svg { stroke: #ff4769; fill: #ff4769; }
+.clip-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; margin-top: 8px; line-height: 1.35; }
+.selected .cover { outline: 3px solid var(--accent); outline-offset: 1px; }
+.selected .clip-name { font-weight: 600; color: var(--accent); }
+#empty { text-align: center; padding: 40px 0; }

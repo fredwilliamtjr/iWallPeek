@@ -7,9 +7,9 @@ const { validateURL, invalid } = require('./safety');
 const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 90000;
 
-async function safeGet(address, limit, { fetchImpl = globalThis.fetch, userAgent = 'iWallPeek', validate = validateURL } = {}) {
+async function safeGet(address, limit, { fetchImpl = globalThis.fetch, userAgent = 'iWallPeek', validate = validateURL, headerOnly = false, timeout = TIMEOUT_MS } = {}) {
   let url = validate(address);
-  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  const signal = AbortSignal.timeout(timeout);
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     let response;
@@ -19,7 +19,7 @@ async function safeGet(address, limit, { fetchImpl = globalThis.fetch, userAgent
         signal,
         cache: 'no-store',
         credentials: 'omit',
-        headers: { 'User-Agent': userAgent, Accept: '*/*' }
+        headers: { 'User-Agent': userAgent, Accept: '*/*', ...(headerOnly ? { Range: `bytes=0-${limit - 1}` } : {}) }
       });
     } catch (error) {
       if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
@@ -37,7 +37,7 @@ async function safeGet(address, limit, { fetchImpl = globalThis.fetch, userAgent
       continue;
     }
 
-    if (response.status !== 200) {
+    if (response.status !== 200 && !(headerOnly && response.status === 206)) {
       await response.body?.cancel?.();
       throw invalid('O serviço não retornou uma resposta válida.');
     }
@@ -61,7 +61,11 @@ async function safeGet(address, limit, { fetchImpl = globalThis.fetch, userAgent
       }
       chunks.push(value);
     }
-    return Buffer.concat(chunks, total);
+    const bytes = Buffer.concat(chunks, total);
+    if (!headerOnly) return bytes;
+    const size = response.status === 206 ? Number(response.headers.get('content-range')?.split('/')[1]) : total;
+    if (!Number.isFinite(size) || size < total) throw invalid('Tamanho de vídeo inválido.');
+    return { bytes, size };
   }
 
   throw invalid('Redirecionamentos demais.');

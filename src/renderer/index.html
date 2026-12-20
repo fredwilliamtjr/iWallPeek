@@ -35,6 +35,14 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="12" ry="3" transform="rotate(-34 12 12)"/></svg>
           <span>NASA</span>
         </button>
+        <button type="button" data-panel="local" data-videos hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M10 10l5 3-5 3Z"/></svg>
+          <span>Meus vídeos</span>
+        </button>
+        <button type="button" data-panel="favorites" data-videos hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21 4 13C-2 6 7 0 12 6c5-6 14 0 8 7Z"/></svg>
+          <span>Favoritos</span>
+        </button>
         <button type="button" data-panel="general">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></svg>
           <span>Configurações</span>
@@ -66,6 +74,7 @@
                   <option value="nasa">NASA</option>
                   <option value="alternate">Alternar Wikimedia e NASA</option>
                 </optgroup>
+                <option value="local" data-videos disabled hidden>Meus vídeos</option>
               </select>
               <span class="spacer"></span>
               <button type="button" class="primary" id="refresh">Atualizar e aplicar</button>
@@ -98,6 +107,66 @@
           </div>
         </section>
 
+        <section data-section="gallery" hidden>
+          <form id="search" data-busy-disable>
+            <div class="row">
+              <input type="search" maxlength="120" id="query" placeholder="Pesquisar vídeos" aria-label="Pesquisar vídeos">
+              <button class="primary" type="submit">Pesquisar</button>
+            </div>
+            <div class="row">
+              <div class="segmented">
+                <button type="button" id="featured">Destaques</button>
+                <button type="button" id="explore">Explorar</button>
+              </div>
+              <span class="spacer"></span>
+              <select id="height" aria-label="Resolução mínima">
+                <option value="0">Todas as resoluções</option>
+                <option value="720">HD ou superior</option>
+                <option value="1080">Full HD ou superior</option>
+                <option value="2160">4K</option>
+              </select>
+              <select id="duration" aria-label="Duração">
+                <option value="">Todas as durações</option>
+                <option value="short">Até 15 s</option>
+                <option value="minute">Mais de 15 s até 1 min</option>
+                <option value="long">Mais de 1 min</option>
+              </select>
+            </div>
+          </form>
+          <div id="imports" data-busy-disable hidden>
+            <div class="row">
+              <button type="button" id="add-files" class="primary">Adicionar vídeos…</button>
+              <button type="button" id="add-dir">Adicionar pasta…</button>
+              <span class="spacer"></span>
+              <label class="toggle"><input type="checkbox" id="local-daily">Alternar diariamente</label>
+            </div>
+            <p class="caption">MP4, M4V, MOV ou WebM compatíveis. Mantenha os arquivos no local de origem.</p>
+          </div>
+          <div id="watch" hidden>
+            <div class="photo" id="clip-preview"></div>
+            <div id="clip-info" data-busy-disable>
+              <h3 class="selectable" id="clip-title"></h3>
+              <p class="caption" id="clip-credit"></p>
+              <p class="caption" id="clip-mode"></p>
+              <div class="row">
+                <button type="button" id="apply-video" class="primary">Usar como plano de fundo</button>
+                <button type="button" id="clip-heart" class="heart"></button>
+              </div>
+              <div class="row">
+                <button type="button" id="clip-prev">‹ Anterior</button>
+                <button type="button" id="clip-next">Próximo ›</button>
+              </div>
+            </div>
+          </div>
+          <div class="row" id="pages" data-busy-disable>
+            <span class="group-title" id="page-title"></span><span class="spacer"></span>
+            <button type="button" id="back">‹ Página anterior</button>
+            <button type="button" id="forward">Próxima página ›</button>
+          </div>
+          <div id="cards"></div>
+          <p id="empty" class="muted"></p>
+        </section>
+
         <!-- Bing / Spotlight -->
         <section data-section="service" hidden>
           <div class="group" id="region-group" data-busy-disable>
@@ -107,9 +176,7 @@
             </div>
           </div>
           <div class="photo" data-photo="preview"></div>
-          <div><h3 class="selectable" id="selected-title"></h3>
-            <p class="caption" id="video-credit" hidden></p>
-          </div>
+          <h3 class="selectable" id="selected-title"></h3>
           <div class="row" data-busy-disable>
             <button type="button" id="prev">‹ Anterior</button>
             <button type="button" id="next">Próxima ›</button>
@@ -172,6 +239,7 @@
       <footer class="status selectable" id="status">Pronto</footer>
     </main>
   </div>
+  <script src="gallery.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

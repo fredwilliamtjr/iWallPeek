@@ -1,6 +1,6 @@
 {
   "name": "iwallpeek",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Imagens diárias do Bing e do Windows Spotlight. No macOS, vídeos da NASA e do Wikimedia Commons.",
   "main": "src/main.js",
   "author": "Fred William",

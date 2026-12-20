@@ -5,16 +5,26 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const { safeGet } = require('./http');
-const { invalid, MAX_METADATA_BYTES } = require('./safety');
+const { invalid } = require('./safety');
 const { MAX_VIDEO_BYTES } = require('./store');
 const { day } = require('./service');
 
-const VIDEO_SOURCES = ['nasa', 'wikimedia'];
+const { searchNASA, searchCommons, commonsQuery, criteria, matches, checkedURL, nasaAsset, posterURL, PAGE_SIZE } = require('./search');
+const { localItem, localFile, collectVideos } = require('./local-videos');
+
+const VIDEO_SOURCES = ['nasa', 'wikimedia', 'local'];
 const isVideo = (source) => VIDEO_SOURCES.includes(source);
 
 // Os vídeos de divulgação da busca geral costumam ter cartelas, entrevistas
 // e créditos. Selecionamos versões horizontais do acervo científico e Hubble.
 const NASA_ROOT = 'https://assets.science.nasa.gov/content/dam/science/';
+const POSTERS = [
+  'ISS067_20220817_192407_aurora_print.jpg',
+  'STScI-01EY1N78MVBZVG1AN80JMB2EK3.jpg',
+  'Black_Hole_Accretion_Disk_Sim_4k_ProRes-00386_print.jpg',
+  'G2014-064_print.jpg',
+  'BH_AccretionDisk_360_4k-00250_print.jpg'
+];
 const NASA = [
   ['Aurora austral vista da Estação Espacial', 49.56, 'NASA / ISS',
     'cds/svs/a030000/a031200/a031281/ISS067_20220817_aurora_1080p25.mp4'],
@@ -26,7 +36,10 @@ const NASA = [
     'cds/svs/a000000/a004100/a004185/apollo11_flyover_1080p30.mp4'],
   ['Buraco negro · Órbita de 360°', 15.22, 'NASA Goddard / Jeremy Schnittman',
     'cds/svs/a010000/a013300/a013326/BH_AccretionDisk_Sim_360_Center_16x9_1080.mp4']
-].map(([title, duration, credit, file]) => clip('nasa', NASA_ROOT + file, title, duration, credit));
+].map(([title, duration, credit, file], i) => ({
+  ...clip('nasa', NASA_ROOT + file, title, duration, credit),
+  width: 1920, height: 1080, poster: new URL(POSTERS[i], NASA_ROOT + file).href
+}));
 
 const FEATURED = new Map([
   ['File:Sunset timelapse on the beach in Libreville, Gabon.webm', 'Pôr do sol na praia de Libreville, Gabão'],
@@ -40,20 +53,14 @@ function clip(source, url, title, duration, credit) {
   return { id, source, url, title, duration, credit };
 }
 
-function checkedURL(address, origin, prefix) {
-  const url = new URL(address);
-  if (url.origin !== origin || url.username || url.password || !url.pathname.startsWith(prefix)) {
-    throw invalid('Endereço de vídeo não autorizado.');
-  }
-  return url;
-}
-
 function videoURL(source, address) {
   if (source === 'wikimedia') {
     const url = checkedURL(address, 'https://upload.wikimedia.org', '/wikipedia/commons/');
     if (/\.webm$/i.test(url.pathname)) return url;
-  } else if (source === 'nasa' && NASA.some((item) => item.url === String(address))) {
-    return new URL(address);
+  } else if (source === 'nasa') {
+    if (NASA.some((item) => item.url === String(address))) return new URL(address);
+    const url = nasaAsset(address);
+    if (/\.mp4$/i.test(url.pathname)) return url;
   }
   throw invalid('Endereço de vídeo não autorizado.');
 }
@@ -73,7 +80,8 @@ function parseCommons(data) {
     url.search = '';
     url.hash = '';
     const title = FEATURED.get(page.title) || page.title.replace(/^File:|\.webm$/gi, '');
-    items.push(clip('wikimedia', url.href, title, v.duration, license === 'CC0' ? 'CC0' : 'Domínio público'));
+    items.push({ ...clip('wikimedia', url.href, title, v.duration, license === 'CC0' ? 'CC0' : 'Domínio público'),
+      width: v.width, height: v.height, poster: v.thumburl });
   }
   return items;
 }
@@ -90,42 +98,116 @@ class VideoLibrary {
     this.store = store;
     this.network = { fetchImpl, userAgent: `iWallPeek/${version} (https://github.com/fredwilliamtjr/iWallPeek)` };
     this.files = new Map();
+    this.searchPages = new Map();
     for (const entry of [].concat(prefs.get('videos.files', []))) {
       const file = this.store.validFile(entry?.name, true);
       if (file && typeof entry.id === 'string') this.files.set(entry.id, file);
     }
-    this.commons = [];
-    for (const item of [].concat(prefs.get('videos.commons', []))) {
-      try {
-        const url = videoURL('wikimedia', item.url);
-        this.commons.push(clip('wikimedia', url.href, item.title, item.duration, item.credit));
-      } catch { /* metadado local inválido */ }
+    this.local = [].concat(prefs.get('videos.local', [])).map(localItem).filter(Boolean);
+    this.commons = this.restore(prefs.get('videos.commons', []));
+    this.favorites = this.restore(prefs.get('videos.favorites', []));
+    this.last = this.restore(prefs.get('videos.applied', []));
+  }
+
+  restore(records) {
+    const valid = [];
+    for (const item of [].concat(records)) {
+      if (item?.source === 'local') {
+        const local = this.local.find((entry) => entry.id === item.id);
+        if (local) valid.push(local);
+      } else {
+        try {
+          const url = videoURL(item.source, item.url);
+          if (typeof item.title !== 'string') continue;
+          valid.push({ ...item, ...clip(item.source, url.href, item.title, item.duration, item.credit) });
+        } catch { /* descarta apenas o registro inválido */ }
+      }
     }
+    return valid;
   }
 
   list(source) {
+    if (source === 'favorites') return this.favorites;
+    if (source === 'local') return this.local;
     return source === 'nasa' ? NASA : this.commons;
   }
 
-  async query(params) {
-    const endpoint = new URL('https://commons.wikimedia.org/w/api.php');
-    endpoint.search = new URLSearchParams({
-      action: 'query', format: 'json', formatversion: 2, prop: 'videoinfo',
-      viprop: 'url|size|extmetadata', ...params
-    });
-    const data = await safeGet(endpoint, MAX_METADATA_BYTES, {
-      ...this.network, validate: (url) => checkedURL(url, endpoint.origin, endpoint.pathname)
-    });
-    const response = JSON.parse(data.toString('utf8'));
-    if (response.error?.code === 'cirrussearch-too-busy-error') {
-      throw invalid('Busca do Wikimedia ocupada. Tente novamente mais tarde.');
+  remember(item) {
+    this.last = [item, ...this.last.filter((other) => other.source !== item.source)];
+    this.prefs.set('videos.applied', this.last);
+  }
+
+  previous(source) {
+    const id = this.prefs.string(`videos.last.${source}`);
+    return [...this.list(source), ...this.last].find((item) => item.id === id && item.source === source);
+  }
+
+  favorite(item) {
+    if (this.favorites.some((other) => other.id === item.id)) {
+      this.favorites = this.favorites.filter((other) => other.id !== item.id);
+    } else {
+      this.favorites.unshift(item);
     }
-    return parseCommons(response);
+    this.prefs.set('videos.favorites', this.favorites);
+  }
+
+  async add(paths) {
+    const { items, errors } = await collectVideos(paths);
+    const known = new Set(this.local.map((item) => item.id));
+    const added = items.filter((item) => !known.has(item.id));
+    this.local = [...added, ...this.local];
+    this.prefs.set('videos.local', this.local.map((item) => item.file));
+    return { added: added.length, errors };
+  }
+
+  remove(item) {
+    if (item.source !== 'local') return;
+    this.local = this.local.filter((v) => v.id !== item.id);
+    this.last = this.last.filter((v) => v.id !== item.id);
+    if (this.favorites.some((v) => v.id === item.id)) this.favorite(item);
+    this.prefs.set('videos.applied', this.last);
+    this.prefs.set('videos.local', this.local.map((v) => v.file));
+  }
+
+  async browse(source, input) {
+    const filter = criteria(input);
+    if (!['wikimedia', 'nasa'].includes(source) || input.featured) {
+      const all = await this.catalog(source, input.force === true);
+      const items = all.filter((item) => item.source === 'local' || matches(item, filter));
+      const page = Math.min(filter.page, Math.max(1, Math.ceil(items.length / PAGE_SIZE)));
+      const end = page * PAGE_SIZE;
+      return { items: items.slice(end - PAGE_SIZE, end), page, more: items.length > end };
+    }
+    // A NASA exige várias consultas por resultado. Reaproveita os metadados
+    // por alguns minutos ao voltar páginas e trocar filtros, sem gravar a busca.
+    const search = source === 'nasa' ? searchNASA : searchCommons;
+    const key = JSON.stringify([source, filter.text, filter.page, source === 'wikimedia' ? filter.height : 0]);
+    let result = this.searchPages.get(key);
+    if (!result || Date.now() - result.time >= 5 * 60 * 1000) {
+      const raw = await search({ ...filter, duration: '', height: source === 'wikimedia' ? filter.height : 0 }, this.network);
+      result = { ...raw, time: Date.now() };
+      if (!raw.failed && raw.items.length) {
+        if (this.searchPages.size >= 12) this.searchPages.delete(this.searchPages.keys().next().value);
+        this.searchPages.set(key, result);
+      }
+    }
+    const items = result.items.filter((v) => matches(v, filter))
+      .map((v) => ({ ...v, ...clip(source, v.url, v.title, v.duration, v.credit) }));
+    return { items, more: result.more, failed: result.failed, page: filter.page };
+  }
+
+  async poster(item) {
+    if (!item.poster) return null;
+    return safeGet(item.poster, 3 * 1024 * 1024, { ...this.network, validate: posterURL, timeout: 10000 });
+  }
+
+  async query(params) {
+    return parseCommons(await commonsQuery(params, this.network));
   }
 
   async catalog(source, force = false) {
-    if (source === 'nasa') return NASA;
-    if (!force && this.commons.length && this.prefs.string('videos.checked') === day()) return this.commons;
+    if (source !== 'wikimedia') return this.list(source);
+    if (!force && this.commons.some((v) => v.poster) && this.prefs.string('videos.checked') === day()) return this.commons;
     const topic = TOPICS[new Date().getDay()];
     const results = await Promise.allSettled([
       this.query({ titles: [...FEATURED.keys()].join('|') }),
@@ -147,6 +229,7 @@ class VideoLibrary {
   }
 
   file(item) {
+    if (item?.source === 'local') return localFile(item);
     const saved = this.files.get(item?.id);
     if (!saved) return null;
     const file = this.store.validFile(path.basename(saved), true);
@@ -162,6 +245,7 @@ class VideoLibrary {
   async cache(item) {
     const existing = this.file(item);
     if (existing) return existing;
+    if (item.source === 'local') throw invalid('Arquivo indisponível. Confira se foi movido ou se o disco está conectado.');
     const validate = (address) => videoURL(item.source, address);
     const data = await safeGet(item.url, MAX_VIDEO_BYTES, { ...this.network, validate });
     if (!validHeader(data, item.source)) throw invalid('Arquivo de vídeo inválido.');

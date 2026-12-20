@@ -26,6 +26,8 @@ class WallModel {
     this.videos = videos;
     this.player = player;
     this.currentVideo = null;
+    this.localDaily = prefs.bool('videos.localDaily');
+    this.gallery = { page: 1, more: false };
     this.source = this.supports(prefs.string('source')) ? prefs.string('source') : 'bing';
     this.region = prefs.string('bingRegion', 'auto');
     this.allSpaces = prefs.has('allSpaces') ? prefs.bool('allSpaces') : true;
@@ -95,7 +97,11 @@ class WallModel {
       folderSpotlight: this.folder('spotlight') || NO_FOLDER,
       hasFolderBing: Boolean(this.folder('bing')),
       hasFolderSpotlight: Boolean(this.folder('spotlight')),
-      catalog: this.catalog.map(({ id, title, date, source, duration, credit }) => ({ id, title, date, source, duration, credit })),
+      gallery: this.gallery,
+      localDaily: this.localDaily,
+      catalog: this.catalog.map(({ id, title, date, source, duration, credit, width, height }) =>
+        ({ id, title, date, source, duration, credit, width, height })),
+      favoriteIDs: this.videos?.favorites.map((item) => item.id) || [],
       catalogSource: this.catalogSource,
       selectedID: this.selectedID,
       selectedTitle: this.selected?.title || null,
@@ -232,35 +238,86 @@ class WallModel {
   }
 
   loadVideoCatalog(source, force) {
+    return this.browse(source, { featured: true, force }, true);
+  }
+
+  browse(source, options = {}, previewFirst = false) {
+    if (!this.player || !(isVideo(source) || source === 'favorites')) return Promise.resolve(false);
     return this.run(async () => {
       this.catalogSource = source;
       this.catalog = [];
       this.selectedID = null;
       this.preview = null;
+      this.gallery = { page: options.page || 1, more: false };
       this.status = 'Buscando vídeos…';
       this.changed();
       let warning;
       try {
-        this.catalog = await this.videos.catalog(source, force);
+        const results = await this.videos.browse(source, options);
+        this.catalog = results.items;
+        this.gallery = { page: results.page, more: results.more };
+        if (results.failed) warning = `Falha ao consultar ${results.failed} vídeo(s) nesta página.`;
       } catch (error) {
         warning = errorText(error);
-        this.catalog = this.videos.list(source).filter((item) => this.videos.file(item));
+        if (options.featured) this.catalog = this.videos.list(source).filter((item) => this.videos.file(item));
       }
+      this.status = this.catalog.length ? 'Selecione um vídeo para visualizar.' : 'Nenhum vídeo nesta página.';
       const remembered = this.prefs.string(`videos.last.${source}`);
-      const selected = this.catalog.find((item) => item.id === remembered)
-        || this.catalog[0];
-      this.selectedID = selected?.id || null;
-      try {
-        if (selected) await this.previewVideo(selected);
-        if (warning) this.status = warning;
-      } catch (error) {
-        this.status = `Erro na prévia: ${errorText(error)}`;
+      if (previewFirst && this.catalog.length && isVideo(source)) {
+        const selected = this.catalog.find((item) => item.id === remembered) || this.catalog[0];
+        this.selectedID = selected.id;
+        try { await this.previewVideo(selected); }
+        catch (error) { this.status = `Erro na prévia: ${errorText(error)}`; }
       }
+      if (warning) this.status = warning;
     });
   }
 
+  async addVideos(paths) {
+    if (!this.player || !paths.length) return;
+    let result;
+    await this.run(async () => {
+      try { result = await this.videos.add(paths); }
+      catch (error) { this.status = errorText(error); }
+    });
+    if (!result) return;
+    await this.browse('local', {});
+    this.status = [result.added ? `${result.added} vídeo(s) adicionado(s).` : 'Nenhum vídeo novo encontrado.',
+      ...result.errors].join('\n');
+    this.changed();
+  }
+
+  toggleFavorite(id) {
+    if (!this.player || this.busy) return;
+    const item = this.catalog.find((v) => v.id === id && isVideo(v.source));
+    if (!item) return;
+    this.videos.favorite(item);
+    if (this.catalogSource === 'favorites') return this.browse('favorites', { page: this.gallery.page });
+    this.changed();
+  }
+
+  removeLocal(id) {
+    if (!this.player || this.busy) return;
+    const item = this.catalog.find((v) => v.id === id && v.source === 'local');
+    if (!item) return;
+    if (this.currentVideo?.id === id) {
+      this.status = 'Escolha outro plano de fundo antes de retirar o vídeo em uso.';
+      this.changed();
+      return;
+    }
+    this.videos.remove(item);
+    return this.browse('local', { page: this.gallery.page });
+  }
+
+  setLocalDaily(value) {
+    if (!this.player || this.busy) return;
+    this.localDaily = Boolean(value);
+    this.prefs.set('videos.localDaily', this.localDaily);
+    this.changed();
+  }
+
   loadCatalog(source, force = false) {
-    if (this.player && isVideo(source)) return this.loadVideoCatalog(source, force);
+    if (this.player && (isVideo(source) || source === 'favorites')) return this.loadVideoCatalog(source, force);
     if (!SOURCES.includes(source)) return Promise.resolve(false);
     return this.run(async () => {
       this.status = `Buscando histórico de ${SOURCE_TITLES[source]}…`;
@@ -360,6 +417,7 @@ class WallModel {
     this.prune(file);
     await this.player.play(file);
     this.currentVideo = item;
+    this.videos.remember(item);
     this.source = mode;
     this.prefs.set('source', mode);
     this.prefs.set('videos.active', item.source);
@@ -372,28 +430,32 @@ class WallModel {
     const mode = this.source;
     const sameDay = this.prefs.string('applied.v2') === this.dailyKey(mode);
     const last = this.prefs.string('videos.active');
-    const restore = sameDay && !force;
-    if (restore && this.currentVideo && this.player.active() && this.activeFile) return;
+    const fixed = mode === 'local' && !this.localDaily;
+    const restore = fixed || (sameDay && !force);
+    if (restore && this.currentVideo && this.player.active() && this.activeFile
+        && (mode === this.currentVideo.source || mode === 'alternate')) return;
+    const remoteLast = last === 'wikimedia' || last === 'nasa';
     const source = mode === 'alternate'
-      ? (restore && isVideo(last) ? last : last === 'nasa' ? 'wikimedia' : 'nasa')
+      ? (restore && remoteLast ? last : last === 'nasa' ? 'wikimedia' : 'nasa')
       : mode;
     this.status = 'Carregando vídeo do dia…';
     this.changed();
     const lastId = this.prefs.string(`videos.last.${source}`);
-    const previous = this.videos.list(source).find((item) => item.id === lastId);
+    const previous = this.videos.previous(source);
     try {
-      if (restore && previous && this.videos.file(previous)) {
+      if (restore && previous && (fixed || source !== 'local' || this.videos.file(previous))) {
         await this.playVideo(previous, mode);
         return;
       }
       const items = await this.videos.catalog(source);
+      if (!items.length) throw invalid('Adicione um vídeo em Meus vídeos.');
       const index = items.findIndex((item) => item.id === lastId);
       const start = restore && index >= 0 ? index : (index + 1) % items.length;
       // Não dispare o download do catálogo inteiro se a rede estiver indisponível.
       const errors = [];
       const order = [...items.slice(start), ...items.slice(0, start)];
       const candidates = order.filter((item) => restore || item.id !== lastId || items.length === 1);
-      for (const item of candidates.slice(0, 2)) {
+      for (const item of source === 'local' ? candidates : candidates.slice(0, 2)) {
         try {
           await this.playVideo(item, mode);
           return errors.join('\n');
@@ -404,8 +466,8 @@ class WallModel {
       throw invalid(errors.join('\n') || 'Nenhum vídeo disponível.');
     } catch (error) {
       // Na inicialização offline, retoma o último vídeo sem marcar o dia como atualizado.
-      if (!this.player.active() && isVideo(last) && (mode === last || mode === 'alternate')) {
-        const saved = this.videos.list(last).find((item) => item.id === this.prefs.string(`videos.last.${last}`));
+      if (!this.player.active() && (mode === last || (mode === 'alternate' && remoteLast))) {
+        const saved = this.videos.previous(last);
         const file = this.videos.file(saved);
         if (file) {
           await this.player.play(file);

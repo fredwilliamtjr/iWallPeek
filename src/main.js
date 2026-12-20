@@ -6,6 +6,7 @@ const { Prefs } = require('./core/prefs');
 const { WallpaperService, SOURCES, MARKETS } = require('./core/service');
 const { ImageStore } = require('./core/store');
 const { VideoLibrary, isVideo } = require('./core/videos');
+const { EXTENSIONS } = require('./core/local-videos');
 const { DesktopPlayer } = require('./platform/video');
 const { WallModel } = require('./core/model');
 const { createPlatform, createLaunchAtLogin, systemName } = require('./platform');
@@ -245,6 +246,20 @@ const handlers = {
     }
   },
   'catalog:load': (source, force) => model.loadCatalog(source, Boolean(force)),
+  'videos:browse': (source, options) => model.browse(source, options),
+  'videos:favorite': (id) => model.toggleFavorite(id),
+  'videos:daily': (value) => model.setLocalDaily(value),
+  'videos:remove': (id) => model.removeLocal(id),
+  'videos:add': async (folder) => {
+    if (!model.player || model.busy) return;
+    const selection = await dialog.showOpenDialog(mainWindow, {
+      title: folder ? 'Adicionar pasta de vídeos' : 'Adicionar vídeos',
+      buttonLabel: 'Adicionar',
+      properties: folder ? ['openDirectory'] : ['openFile', 'multiSelections'],
+      filters: folder ? [] : [{ name: 'Vídeos', extensions: EXTENSIONS }]
+    });
+    if (!selection.canceled) await model.addVideos(selection.filePaths);
+  },
   'catalog:select': (id) => typeof id === 'string' && model.select(id),
   'catalog:move': (offset) => (offset === 1 || offset === -1) && model.move(offset),
   'image:save': async () => {
@@ -268,6 +283,26 @@ const handlers = {
     model.changed();
   }
 };
+
+// A interface solicita somente IDs da página atual, nunca URLs ou caminhos livres.
+ipcMain.handle('videos:poster', async (event, id) => {
+  if (event.sender !== mainWindow?.webContents || !model.player) return null;
+  const item = model.catalog.find((v) => v.id === id && isVideo(v.source));
+  if (!item) return null;
+  const file = model.videos.preview(item);
+  if (file) return { file };
+  if (item.source === 'local') return null;
+  try {
+    const bytes = await model.videos.poster(item);
+    if (!bytes) return null;
+    const img = nativeImage.createFromBuffer(bytes);
+    if (img.isEmpty()) return null;
+    return { image: 'data:image/jpeg;base64,' + img.resize({ width: 400 }).toJPEG(82).toString('base64') };
+  } catch (error) {
+    console.warn('Miniatura:', item.title, error.message);
+    return null;
+  }
+});
 
 for (const [channel, handler] of Object.entries(handlers)) {
   ipcMain.handle(channel, async (event, ...args) => {

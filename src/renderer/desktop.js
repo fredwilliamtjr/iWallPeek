@@ -5,7 +5,7 @@ window.ready = new Promise((resolve) => {
   const timeout = setTimeout(() => resolve(false), 15000);
   video.onerror = () => resolve(false);
   video.onloadeddata = async () => {
-    if (!Number.isFinite(video.duration) || video.duration <= 0 || video.duration > 61
+    if (!Number.isFinite(video.duration) || video.duration <= 0
         || !video.videoWidth || video.videoWidth > 3840 || video.videoHeight > 2160) {
       resolve(false);
       return;

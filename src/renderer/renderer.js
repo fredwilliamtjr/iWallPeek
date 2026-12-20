@@ -10,10 +10,12 @@ const PANELS = {
   spotlight: 'Windows Spotlight',
   nasa: 'Vídeos da NASA',
   wikimedia: 'Vídeos do Wikimedia Commons',
+  local: 'Meus vídeos',
+  favorites: 'Favoritos',
   general: 'Configurações'
 };
-const SOURCE_TITLES = { bing: 'Bing', spotlight: 'Windows Spotlight', nasa: 'NASA', wikimedia: 'Wikimedia' };
-const isVideo = (source) => source === 'nasa' || source === 'wikimedia';
+const SOURCE_TITLES = { bing: 'Bing', spotlight: 'Windows Spotlight', nasa: 'NASA', wikimedia: 'Wikimedia', local: 'Meus vídeos', favorites: 'Favoritos' };
+const isVideo = (source) => ['nasa', 'wikimedia', 'local', 'favorites'].includes(source);
 
 let panel = 'wallpaper';
 let state = null;
@@ -57,8 +59,14 @@ function renderPhoto(container, src, video = false) {
       player.playsInline = true;
       player.disablePictureInPicture = true;
       player.src = src;
+      player.onloadeddata = () => {
+        if (container.id === 'clip-preview' && player.isConnected) gallery.loaded(player);
+      };
       player.onerror = () => {
-        if (player.isConnected) $('status').textContent = 'Não foi possível reproduzir a prévia deste vídeo.';
+        if (player.isConnected) {
+          $('status').textContent = 'Não foi possível reproduzir a prévia deste vídeo. Verifique o formato e o codec.';
+          if (container.id === 'clip-preview') $('apply-video').disabled = true;
+        }
       };
       container.append(player);
       if (!document.hidden) player.play().catch(() => {});
@@ -84,6 +92,10 @@ function setPanel(next) {
   if (!PANELS[next] || (state?.busy && next !== panel)) return;
   const changed = next !== panel;
   panel = next;
+  if (changed) {
+    document.querySelector('.content').scrollTop = 0;
+    gallery.reset();
+  }
   render();
   // Navegação só abre a prévia. A aplicação exige uma ação explícita.
   if (changed && currentServiceSource()) api.loadCatalog(next);
@@ -105,7 +117,7 @@ function render() {
   });
   document.querySelectorAll('[data-section]').forEach((section) => {
     const name = section.dataset.section;
-    section.hidden = !(name === panel || (name === 'service' && serviceSource));
+    section.hidden = !(name === panel || (name === 'service' && serviceSource && !video) || (name === 'gallery' && video));
   });
   $('panel-title').textContent = PANELS[panel];
   $('spinner').hidden = !s.busy;
@@ -123,7 +135,7 @@ function render() {
   renderPhoto(document.querySelector('[data-section="wallpaper"] .photo'),
     panel === 'wallpaper' ? s.currentVideo || s.currentPreview : null, playing);
   renderPhoto(document.querySelector('[data-section="lockScreen"] .photo'), s.currentPreview);
-  if (!serviceSource) renderPhoto(document.querySelector('[data-photo="preview"]'), null);
+  if (!serviceSource || video) renderPhoto(document.querySelector('[data-photo="preview"]'), null);
   $('current-title').textContent = s.currentTitle;
   $('current-source').textContent = s.currentSource ? `${playing ? 'Vídeo em reprodução' : 'Imagem aplicada'}: ${SOURCE_TITLES[s.currentSource]}` : '';
   $('source').value = s.source;
@@ -131,6 +143,7 @@ function render() {
   $('reapply').hidden = playing || videoSource;
   $('refresh').textContent = videoSource && playing && (s.source === s.currentSource || s.source === 'alternate')
     ? 'Próximo vídeo' : 'Atualizar e aplicar';
+  if (s.source === 'local' && !s.localDaily) $('refresh').textContent = 'Atualizar e aplicar';
   $('all-spaces').checked = s.allSpaces;
   $('space-status').textContent = s.spaceStatus;
   $('reapply').textContent = s.app.supportsSpaces ? 'Reaplicar nas mesas' : 'Reaplicar';
@@ -145,8 +158,8 @@ function render() {
   if (playing) $('lock-heading').textContent = 'Fundo estático';
   $('lock-caption').textContent = lock.caption;
 
-  // Histórico de imagens e catálogo de vídeos
-  if (serviceSource) {
+  gallery.render(video ? serviceSource : null, s);
+  if (serviceSource && !video) {
     const ready = s.catalogSource === serviceSource;
     const catalog = ready ? s.catalog : [];
     $('region-group').hidden = serviceSource !== 'bing';
@@ -154,23 +167,14 @@ function render() {
       $('region').replaceChildren(...s.app.markets.map(([code, label]) => new Option(label, code)));
     }
     $('region').value = s.region;
-    renderPhoto(document.querySelector('[data-photo="preview"]'), ready ? s.preview : null, video);
-    $('save').hidden = video;
-    $('export-group').hidden = video;
-    $('video-credit').hidden = !video;
-    $('history-title').textContent = video ? 'Vídeos' : 'Histórico';
-    $('reload-history').hidden = serviceSource === 'nasa';
-    $('reload-history').textContent = video ? 'Atualizar vídeos' : 'Atualizar histórico';
+    renderPhoto(document.querySelector('[data-photo="preview"]'), ready ? s.preview : null);
     $('selected-title').textContent = ready && s.selectedTitle ? s.selectedTitle : '';
     const index = catalog.findIndex((image) => image.id === s.selectedID);
-    $('video-credit').textContent = video && index >= 0
-      ? (panel === 'nasa' ? catalog[index].credit : `Wikimedia Commons · ${catalog[index].credit}`) : '';
-    $('next').textContent = video ? 'Próximo ›' : 'Próxima ›';
     if (!s.busy) {
-      $('prev').disabled = index < 0 || (video ? index === 0 : index === catalog.length - 1);
-      $('next').disabled = video ? index < 0 || index === catalog.length - 1 : index <= 0;
+      $('prev').disabled = index < 0 || index === catalog.length - 1;
+      $('next').disabled = index <= 0;
       $('save').disabled = index < 0;
-      $('apply').disabled = index < 0 || (video && !s.preview);
+      $('apply').disabled = index < 0;
     }
     const auto = serviceSource === 'bing' ? s.autoBing : s.autoSpotlight;
     $('auto').checked = auto;
@@ -180,7 +184,6 @@ function render() {
     $('history-caption').textContent = serviceSource === 'bing'
       ? 'Imagens recentes buscadas no Bing para a região selecionada.'
       : 'Imagem atual e histórico local das imagens já obtidas.';
-    if (video) $('history-caption').textContent = 'Reprodução contínua sem som. O vídeo escolhido fica até a próxima troca diária.';
     renderHistory(catalog, s);
   }
 
@@ -196,7 +199,7 @@ function renderHistory(catalog, s) {
   if (!catalog.length) {
     const empty = document.createElement('li');
     empty.className = 'history-empty';
-    empty.textContent = isVideo(panel) ? (s.busy ? 'Buscando vídeos…' : 'Nenhum vídeo disponível.') : 'Nenhuma imagem disponível. Atualize o histórico.';
+    empty.textContent = 'Nenhuma imagem disponível. Atualize o histórico.';
     list.replaceChildren(empty);
     return;
   }
@@ -213,7 +216,7 @@ function renderHistory(catalog, s) {
       : '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5-5-8 8"/></svg>';
     const date = document.createElement('span');
     date.className = 'date';
-    date.textContent = image.duration ? `${Math.round(image.duration)} s` : displayDate(image.date);
+    date.textContent = displayDate(image.date);
     const title = document.createElement('span');
     title.className = 'title';
     title.textContent = image.title;
@@ -229,8 +232,9 @@ function currentServiceSource() {
 }
 
 function bind() {
+  gallery.bind();
   document.addEventListener('visibilitychange', () => {
-    for (const video of document.querySelectorAll('video')) {
+    for (const video of document.querySelectorAll('.photo video')) {
       if (document.hidden) video.pause();
       else video.play().catch(() => {});
     }
@@ -248,8 +252,8 @@ function bind() {
     await api.setRegion(event.target.value);
     api.loadCatalog('bing');
   });
-  $('prev').addEventListener('click', () => api.move(isVideo(panel) ? -1 : 1));
-  $('next').addEventListener('click', () => api.move(isVideo(panel) ? 1 : -1));
+  $('prev').addEventListener('click', () => api.move(1));
+  $('next').addEventListener('click', () => api.move(-1));
   $('save').addEventListener('click', () => api.saveSelected());
   $('apply').addEventListener('click', () => api.applySelected());
   $('auto').addEventListener('change', (event) => api.setAuto(currentServiceSource(), event.target.checked));

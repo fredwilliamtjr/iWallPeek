@@ -146,3 +146,151 @@ test('Sem reprodutor, preserva apenas as fontes de imagem', async (t) => {
   assert.equal(model.snapshot().supportsVideo, false);
   assert.equal(await model.loadCatalog('wikimedia'), false);
 });
+
+test('Meus vídeos importa subpastas, evita duplicatas e não apaga originais', async (t) => {
+  const { model, store, videos, played } = fixture(t);
+  const dir = path.join(path.dirname(store.root), 'pasta');
+  fs.mkdirSync(path.join(dir, 'sub'), { recursive: true });
+  const first = path.join(dir, 'A #1.mp4');
+  const other = path.join(dir, 'sub', 'B.WEBM');
+  fs.writeFileSync(first, mp4);
+  fs.writeFileSync(other, webm);
+  fs.writeFileSync(path.join(dir, 'nao.txt'), 'ignorar');
+  fs.writeFileSync(path.join(dir, 'vazio.mov'), '');
+  await model.addVideos([dir, first]);
+  assert.equal(videos.local.length, 2);
+  assert.match(model.status, /vazio.mov/);
+  assert.equal(played.length, 0);
+  await model.select(videos.local[0].id);
+  assert.match(model.preview, /A%20%231.mp4$/);
+  await model.applySelected();
+  assert.equal(played[0], first);
+  await model.removeLocal(videos.local[0].id);
+  assert.equal(videos.local.length, 2);
+  await model.toggleFavorite(videos.local[1].id);
+  await model.removeLocal(videos.local[1].id);
+  assert.equal(videos.local.length, 1);
+  assert.equal(videos.favorites.length, 0);
+  assert.deepEqual(fs.readFileSync(other), webm);
+});
+
+test('Vídeo fixo persiste e a rotação diária pula arquivos ausentes', async (t) => {
+  const { model, store, prefs, options, played } = fixture(t);
+  const files = ['a.mp4', 'b.mov', 'c.webm'].map((name) => path.join(path.dirname(store.root), name));
+  for (const file of files) fs.writeFileSync(file, mp4);
+  await model.addVideos(files);
+  await model.select(model.catalog[0].id);
+  await model.applySelected();
+  prefs.set('applied.v2', 'ontem');
+  const again = new WallModel({ ...options, videos: new VideoLibrary({ prefs, store }) });
+  await again.refreshDaily();
+  assert.equal(played.at(-1), files[0]);
+  fs.unlinkSync(files[1]);
+  again.setLocalDaily(true);
+  prefs.set('applied.v2', 'ontem');
+  await again.refreshDaily();
+  assert.equal(played.at(-1), files[2]);
+  assert.match(again.status, /indisponível/);
+  await again.refreshDaily();
+  assert.equal(played.length, 3);
+  assert.equal(prefs.bool('videos.localDaily'), true);
+});
+
+test('Favoritos das três fontes sobrevivem ao reinício e à limpeza do cache', async (t) => {
+  const { model, prefs, store, videos, options } = fixture(t);
+  const file = path.join(path.dirname(store.root), 'filme.mp4');
+  fs.writeFileSync(file, mp4);
+  await model.addVideos([file]);
+  for (const source of ['nasa', 'wikimedia', 'local']) {
+    await model.loadCatalog(source);
+    await model.toggleFavorite(model.selectedID);
+  }
+  for (const cached of videos.files.values()) fs.unlinkSync(cached);
+  const savedPrefs = new Prefs(prefs.file);
+  const library = new VideoLibrary({ prefs: savedPrefs, store, fetchImpl: videos.network.fetchImpl });
+  const again = new WallModel({ ...options, prefs: savedPrefs, videos: library });
+  await again.loadCatalog('favorites');
+  assert.deepEqual(again.catalog.map((item) => item.source), ['local', 'wikimedia', 'nasa']);
+  await again.select(again.catalog[1].id);
+  assert.match(again.preview, /\.webm$/);
+  await again.toggleFavorite(again.selectedID);
+  assert.equal(again.catalog.length, 2);
+  await again.toggleFavorite('id-forjado');
+  assert.equal(library.favorites.length, 2);
+});
+
+test('Paginação local e de favoritos ajusta a última página após remoção', async (t) => {
+  const { model, store, videos } = fixture(t);
+  const files = Array.from({ length: 13 }, (_, i) => path.join(path.dirname(store.root), i + '.mp4'));
+  for (const name of files) fs.writeFileSync(name, mp4);
+  await model.addVideos(files);
+  assert.equal(model.catalog.length, 12);
+  assert.equal(model.gallery.more, true);
+  for (const item of videos.local) videos.favorite(item);
+  await model.browse('favorites', { page: 2 });
+  assert.equal(model.catalog.length, 1);
+  await model.toggleFavorite(model.catalog[0].id);
+  assert.equal(model.gallery.page, 1);
+  assert.equal(model.catalog.length, 12);
+});
+
+test('Busca Wikimedia envia termo e página, filtra duração e resolução e preserva o vídeo aplicado', async (t) => {
+  const { model, videos, options, prefs, store, played } = fixture(t);
+  const result = { ...info, url: url.replace('Sunset', 'Aurora'), duration: 75 };
+  const addresses = [];
+  videos.network.fetchImpl = async (address) => {
+    addresses.push(address);
+    if (address === result.url) return new Response(webm);
+    return Response.json({ ...pages(info, result, { ...result, height: 480 }), continue: { gsroffset: 24 } });
+  };
+  await model.browse('wikimedia', { text: 'aurora', duration: 'long', height: 1080, page: 2 });
+  assert.equal(addresses.length, 1);
+  const params = new URL(addresses[0]).searchParams;
+  assert.match(params.get('gsrsearch'), /aurora/);
+  assert.equal(params.get('gsroffset'), '12');
+  assert.equal(model.catalog.length, 1);
+  assert.equal(model.gallery.more, true);
+  assert.equal(model.preview, null);
+  await model.select(model.catalog[0].id);
+  await model.applySelected();
+  const again = new WallModel({ ...options, videos: new VideoLibrary({ prefs, store }) });
+  await again.refreshDaily();
+  assert.equal(played[1], played[0]);
+  assert.equal(again.currentVideo.url, result.url);
+});
+
+test('Busca NASA consulta só o cabeçalho, escolhe versão compatível e mantém os cinco destaques', async (t) => {
+  const { model, videos } = fixture(t);
+  const root = 'https://images-assets.nasa.gov/video/test/';
+  const head = Buffer.alloc(256);
+  head.write('mvhd', 12);
+  head.writeUInt32BE(1000, 28);
+  head.writeUInt32BE(32000, 32);
+  head.write('tkhd', 128);
+  head.writeUInt16BE(1920, 208);
+  head.writeUInt16BE(1080, 212);
+  const requests = [];
+  videos.network.fetchImpl = async (address, init) => {
+    requests.push([address, init.headers.Range]);
+    if (address.startsWith('https://images-api.nasa.gov/search')) {
+      return Response.json({ collection: { metadata: { total_hits: 29 },
+        items: [{ href: root + 'collection.json', data: [{ title: 'Aurora' }] }] } });
+    }
+    if (address.endsWith('collection.json')) return Response.json([root + 'test~orig.mp4', root + 'test~large.mp4']);
+    const size = address.includes('orig') ? MAX_VIDEO_BYTES + 1 : 50000;
+    return new Response(head, { status: 206, headers: { 'Content-Range': 'bytes 0-255/' + size } });
+  };
+  await model.browse('nasa', { text: 'aurora', duration: 'minute', height: 1080, page: 2 });
+  assert.equal(requests.length, 4);
+  assert.equal(requests[3][1], 'bytes=0-98303');
+  assert.equal(new URL(requests[0][0]).searchParams.get('page'), '2');
+  assert.equal(model.catalog[0].duration, 32);
+  assert.equal(model.catalog[0].width, 1920);
+  assert.match(model.catalog[0].url, /large.mp4/);
+  assert.equal(model.gallery.more, true);
+  assert.equal(videos.list('nasa').length, 5);
+  await model.browse('nasa', { height: 2160 });
+  assert.equal(model.catalog.length, 0);
+  assert.throws(() => videoURL('nasa', 'https://images-assets.nasa.gov.evil.test/video/test.mp4'));
+  assert.throws(() => videoURL('nasa', 'http://images-assets.nasa.gov/video/test.mp4'));
+});
