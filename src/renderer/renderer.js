@@ -8,9 +8,12 @@ const PANELS = {
   lockScreen: 'Tela de bloqueio',
   bing: 'Imagem diária do Bing',
   spotlight: 'Windows Spotlight',
+  nasa: 'Vídeos da NASA',
+  wikimedia: 'Vídeos do Wikimedia Commons',
   general: 'Configurações'
 };
-const SOURCE_TITLES = { bing: 'Bing', spotlight: 'Windows Spotlight' };
+const SOURCE_TITLES = { bing: 'Bing', spotlight: 'Windows Spotlight', nasa: 'NASA', wikimedia: 'Wikimedia' };
+const isVideo = (source) => source === 'nasa' || source === 'wikimedia';
 
 let panel = 'wallpaper';
 let state = null;
@@ -37,9 +40,30 @@ function displayDate(raw) {
   return /^\d{8}$/.test(raw) ? `${raw.slice(6, 8)}/${raw.slice(4, 6)}/${raw.slice(0, 4)}` : raw;
 }
 
-function renderPhoto(container, src) {
+function renderPhoto(container, src, video = false) {
+  if (video && src && container.firstChild?.src === src) return;
+  const old = container.querySelector('video');
+  if (old) {
+    old.pause();
+    old.removeAttribute('src');
+    old.load();
+  }
   container.replaceChildren();
   if (src) {
+    if (video) {
+      const player = document.createElement('video');
+      player.muted = true;
+      player.loop = true;
+      player.playsInline = true;
+      player.disablePictureInPicture = true;
+      player.src = src;
+      player.onerror = () => {
+        if (player.isConnected) $('status').textContent = 'Não foi possível reproduzir a prévia deste vídeo.';
+      };
+      container.append(player);
+      if (!document.hidden) player.play().catch(() => {});
+      return;
+    }
     const img = document.createElement('img');
     img.src = src;
     img.alt = '';
@@ -50,7 +74,8 @@ function renderPhoto(container, src) {
   empty.className = 'photo-empty';
   empty.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5-5-8 8"/></svg>';
   const text = document.createElement('span');
-  text.textContent = state?.busy ? 'Carregando imagem…' : 'Nenhuma imagem selecionada';
+  text.textContent = video ? (state?.busy ? 'Carregando vídeo…' : 'Nenhum vídeo selecionado')
+    : (state?.busy ? 'Carregando imagem…' : 'Nenhuma imagem selecionada');
   empty.append(text);
   container.append(empty);
 }
@@ -60,14 +85,19 @@ function setPanel(next) {
   const changed = next !== panel;
   panel = next;
   render();
-  // Como o onChange do SwiftUI: abrir Bing/Spotlight carrega o histórico.
-  if (changed && (next === 'bing' || next === 'spotlight')) api.loadCatalog(next);
+  // Navegação só abre a prévia. A aplicação exige uma ação explícita.
+  if (changed && currentServiceSource()) api.loadCatalog(next);
 }
 
 function render() {
   if (!state) return;
   const s = state;
-  const serviceSource = panel === 'bing' || panel === 'spotlight' ? panel : null;
+  const serviceSource = currentServiceSource();
+  const video = isVideo(serviceSource);
+  document.querySelectorAll('[data-videos]').forEach((element) => {
+    element.hidden = !s.supportsVideo;
+    element.disabled = !s.supportsVideo;
+  });
 
   document.querySelectorAll('#nav button').forEach((button) => {
     button.classList.toggle('active', button.dataset.panel === panel);
@@ -88,24 +118,34 @@ function render() {
   });
 
   // Plano de fundo
-  document.querySelectorAll('[data-photo="current"]').forEach((photo) => renderPhoto(photo, s.currentPreview));
+  const playing = Boolean(s.currentVideo);
+  const videoSource = isVideo(s.source) || s.source === 'alternate';
+  renderPhoto(document.querySelector('[data-section="wallpaper"] .photo'),
+    panel === 'wallpaper' ? s.currentVideo || s.currentPreview : null, playing);
+  renderPhoto(document.querySelector('[data-section="lockScreen"] .photo'), s.currentPreview);
+  if (!serviceSource) renderPhoto(document.querySelector('[data-photo="preview"]'), null);
   $('current-title').textContent = s.currentTitle;
-  $('current-source').textContent = s.currentSource ? `Imagem aplicada: ${SOURCE_TITLES[s.currentSource]}` : '';
+  $('current-source').textContent = s.currentSource ? `${playing ? 'Vídeo em reprodução' : 'Imagem aplicada'}: ${SOURCE_TITLES[s.currentSource]}` : '';
   $('source').value = s.source;
-  $('all-spaces-row').hidden = !s.app.supportsSpaces;
+  $('all-spaces-row').hidden = !s.app.supportsSpaces || videoSource;
+  $('reapply').hidden = playing || videoSource;
+  $('refresh').textContent = videoSource && playing && (s.source === s.currentSource || s.source === 'alternate')
+    ? 'Próximo vídeo' : 'Atualizar e aplicar';
   $('all-spaces').checked = s.allSpaces;
   $('space-status').textContent = s.spaceStatus;
   $('reapply').textContent = s.app.supportsSpaces ? 'Reaplicar nas mesas' : 'Reaplicar';
   if (!s.busy) $('reapply').disabled = !s.currentPreview;
-  $('view-history').textContent = `Ver histórico de ${SOURCE_TITLES[s.source]}`;
+  $('view-history').hidden = s.source === 'alternate';
+  $('view-history').textContent = videoSource ? `Escolher vídeo · ${SOURCE_TITLES[s.source] || ''}` : `Ver histórico de ${SOURCE_TITLES[s.source]}`;
 
   // Tela de bloqueio
   const lock = LOCK_TEXT[s.app.platform] || LOCK_TEXT.linux;
   $('lock-heading').textContent = lock.heading;
-  $('lock-text').textContent = lock.text;
+  $('lock-text').textContent = playing ? 'O vídeo é pausado ao bloquear o Mac. A tela de bloqueio mantém o fundo estático do sistema.' : lock.text;
+  if (playing) $('lock-heading').textContent = 'Fundo estático';
   $('lock-caption').textContent = lock.caption;
 
-  // Bing / Spotlight
+  // Histórico de imagens e catálogo de vídeos
   if (serviceSource) {
     const ready = s.catalogSource === serviceSource;
     const catalog = ready ? s.catalog : [];
@@ -114,14 +154,23 @@ function render() {
       $('region').replaceChildren(...s.app.markets.map(([code, label]) => new Option(label, code)));
     }
     $('region').value = s.region;
-    renderPhoto(document.querySelector('[data-photo="preview"]'), ready ? s.preview : null);
+    renderPhoto(document.querySelector('[data-photo="preview"]'), ready ? s.preview : null, video);
+    $('save').hidden = video;
+    $('export-group').hidden = video;
+    $('video-credit').hidden = !video;
+    $('history-title').textContent = video ? 'Vídeos' : 'Histórico';
+    $('reload-history').hidden = serviceSource === 'nasa';
+    $('reload-history').textContent = video ? 'Atualizar vídeos' : 'Atualizar histórico';
     $('selected-title').textContent = ready && s.selectedTitle ? s.selectedTitle : '';
     const index = catalog.findIndex((image) => image.id === s.selectedID);
+    $('video-credit').textContent = video && index >= 0
+      ? (panel === 'nasa' ? catalog[index].credit : `Wikimedia Commons · ${catalog[index].credit}`) : '';
+    $('next').textContent = video ? 'Próximo ›' : 'Próxima ›';
     if (!s.busy) {
-      $('prev').disabled = index < 0 || index === catalog.length - 1;
-      $('next').disabled = index <= 0;
+      $('prev').disabled = index < 0 || (video ? index === 0 : index === catalog.length - 1);
+      $('next').disabled = video ? index < 0 || index === catalog.length - 1 : index <= 0;
       $('save').disabled = index < 0;
-      $('apply').disabled = index < 0;
+      $('apply').disabled = index < 0 || (video && !s.preview);
     }
     const auto = serviceSource === 'bing' ? s.autoBing : s.autoSpotlight;
     $('auto').checked = auto;
@@ -131,6 +180,7 @@ function render() {
     $('history-caption').textContent = serviceSource === 'bing'
       ? 'Imagens recentes buscadas no Bing para a região selecionada.'
       : 'Imagem atual e histórico local das imagens já obtidas.';
+    if (video) $('history-caption').textContent = 'Reprodução contínua sem som. O vídeo escolhido fica até a próxima troca diária.';
     renderHistory(catalog, s);
   }
 
@@ -146,7 +196,7 @@ function renderHistory(catalog, s) {
   if (!catalog.length) {
     const empty = document.createElement('li');
     empty.className = 'history-empty';
-    empty.textContent = 'Nenhuma imagem disponível. Atualize o histórico.';
+    empty.textContent = isVideo(panel) ? (s.busy ? 'Buscando vídeos…' : 'Nenhum vídeo disponível.') : 'Nenhuma imagem disponível. Atualize o histórico.';
     list.replaceChildren(empty);
     return;
   }
@@ -163,7 +213,7 @@ function renderHistory(catalog, s) {
       : '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5-5-8 8"/></svg>';
     const date = document.createElement('span');
     date.className = 'date';
-    date.textContent = displayDate(image.date);
+    date.textContent = image.duration ? `${Math.round(image.duration)} s` : displayDate(image.date);
     const title = document.createElement('span');
     title.className = 'title';
     title.textContent = image.title;
@@ -175,10 +225,16 @@ function renderHistory(catalog, s) {
 }
 
 function currentServiceSource() {
-  return panel === 'bing' || panel === 'spotlight' ? panel : null;
+  return Object.hasOwn(SOURCE_TITLES, panel) ? panel : null;
 }
 
 function bind() {
+  document.addEventListener('visibilitychange', () => {
+    for (const video of document.querySelectorAll('video')) {
+      if (document.hidden) video.pause();
+      else video.play().catch(() => {});
+    }
+  });
   document.querySelectorAll('#nav button').forEach((button) => {
     button.addEventListener('click', () => setPanel(button.dataset.panel));
   });
@@ -186,21 +242,21 @@ function bind() {
   $('refresh').addEventListener('click', () => api.refreshDaily({ force: true }));
   $('all-spaces').addEventListener('change', (event) => api.setAllSpaces(event.target.checked));
   $('reapply').addEventListener('click', () => api.reapplySpaces());
-  $('view-history').addEventListener('click', () => setPanel(state?.source === 'spotlight' ? 'spotlight' : 'bing'));
+  $('view-history').addEventListener('click', () => setPanel(state.source));
   $('goto-wallpaper').addEventListener('click', () => setPanel('wallpaper'));
   $('region').addEventListener('change', async (event) => {
     await api.setRegion(event.target.value);
     api.loadCatalog('bing');
   });
-  $('prev').addEventListener('click', () => api.move(1));
-  $('next').addEventListener('click', () => api.move(-1));
+  $('prev').addEventListener('click', () => api.move(isVideo(panel) ? -1 : 1));
+  $('next').addEventListener('click', () => api.move(isVideo(panel) ? 1 : -1));
   $('save').addEventListener('click', () => api.saveSelected());
   $('apply').addEventListener('click', () => api.applySelected());
   $('auto').addEventListener('change', (event) => api.setAuto(currentServiceSource(), event.target.checked));
   $('choose-folder').addEventListener('click', () => api.chooseFolder(currentServiceSource()));
   $('open-folder').addEventListener('click', () => api.openFolder(currentServiceSource()));
   $('export-now').addEventListener('click', () => api.refreshDaily({ force: true, exportOnly: currentServiceSource() }));
-  $('reload-history').addEventListener('click', () => api.loadCatalog(currentServiceSource()));
+  $('reload-history').addEventListener('click', () => api.loadCatalog(currentServiceSource(), true));
   $('login').addEventListener('change', (event) => api.setLaunchAtLogin(event.target.checked));
   $('retention').addEventListener('change', (event) => api.setRetention(Number(event.target.value)));
 }

@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; media-src file:; style-src 'self'; script-src 'self'">
   <title>iWallPeek</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -26,6 +26,14 @@
         <button type="button" data-panel="spotlight">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7Z"/></svg>
           <span>Windows Spotlight</span>
+        </button>
+        <button type="button" data-panel="wikimedia" data-videos hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M10 8l6 4-6 4Z"/></svg>
+          <span>Wikimedia</span>
+        </button>
+        <button type="button" data-panel="nasa" data-videos hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="12" ry="3" transform="rotate(-34 12 12)"/></svg>
+          <span>NASA</span>
         </button>
         <button type="button" data-panel="general">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></svg>
@@ -53,6 +61,11 @@
               <select id="source">
                 <option value="bing">Bing</option>
                 <option value="spotlight">Windows Spotlight</option>
+                <optgroup label="Vídeo do dia" data-videos disabled hidden>
+                  <option value="wikimedia">Wikimedia</option>
+                  <option value="nasa">NASA</option>
+                  <option value="alternate">Alternar Wikimedia e NASA</option>
+                </optgroup>
               </select>
               <span class="spacer"></span>
               <button type="button" class="primary" id="refresh">Atualizar e aplicar</button>
@@ -94,7 +107,9 @@
             </div>
           </div>
           <div class="photo" data-photo="preview"></div>
-          <h3 class="selectable" id="selected-title"></h3>
+          <div><h3 class="selectable" id="selected-title"></h3>
+            <p class="caption" id="video-credit" hidden></p>
+          </div>
           <div class="row" data-busy-disable>
             <button type="button" id="prev">‹ Anterior</button>
             <button type="button" id="next">Próxima ›</button>
@@ -102,7 +117,7 @@
             <button type="button" id="save">Salvar imagem…</button>
             <button type="button" class="primary" id="apply">Usar como plano de fundo</button>
           </div>
-          <div class="group" data-busy-disable>
+          <div class="group" id="export-group" data-busy-disable>
             <label class="toggle">
               <input type="checkbox" id="auto">
               <span id="auto-label"></span>
@@ -118,7 +133,7 @@
             <div><button type="button" id="export-now">Buscar e autossalvar agora</button></div>
           </div>
           <div class="group" data-busy-disable>
-            <div class="group-title">Histórico</div>
+            <div class="group-title" id="history-title">Histórico</div>
             <div class="row">
               <p class="caption" id="history-caption"></p>
               <span class="spacer"></span>
@@ -143,13 +158,13 @@
                 <option value="90">90 dias</option>
               </select>
             </div>
-            <p class="caption">Cache interno limitado a 500 MB. A imagem em uso é preservada. As pastas de autossalvamento não são limpas pelo aplicativo.</p>
+            <p class="caption">Cache interno limitado a 500 MB. O fundo em uso é preservado. As pastas de autossalvamento não são limpas pelo aplicativo.</p>
           </div>
           <div class="group">
             <div class="group-title">Sobre</div>
             <h3 id="about-version">iWallPeek</h3>
             <p>Baseado no DailyWalls (Xiaohan Tian, MIT). Integração de mesas do macOS baseada no wallall (treschar, MIT).</p>
-            <p class="caption">Sem conta ou telemetria própria. Idioma/região são enviados aos serviços Microsoft. Os direitos das fotografias pertencem aos respectivos titulares.</p>
+            <p class="caption">Sem conta ou telemetria própria. Idioma/região são enviados aos serviços Microsoft. As mídias pertencem aos respectivos titulares. Vídeos são obtidos diretamente da NASA e do Wikimedia Commons.</p>
           </div>
         </section>
       </div>

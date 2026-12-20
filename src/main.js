@@ -5,6 +5,8 @@ const path = require('path');
 const { Prefs } = require('./core/prefs');
 const { WallpaperService, SOURCES, MARKETS } = require('./core/service');
 const { ImageStore } = require('./core/store');
+const { VideoLibrary, isVideo } = require('./core/videos');
+const { DesktopPlayer } = require('./platform/video');
 const { WallModel } = require('./core/model');
 const { createPlatform, createLaunchAtLogin, systemName } = require('./platform');
 
@@ -62,13 +64,20 @@ function boot() {
   prefs = new Prefs(path.join(userData, 'preferences.json'));
   platform = createPlatform({ userData });
   launchAtLogin = createLaunchAtLogin(app, shell);
+  const store = new ImageStore(path.join(userData, 'Wallpapers'), { decode });
+  const player = process.platform === 'darwin' ? new DesktopPlayer((error) => {
+    model.status = error.message;
+    model.changed();
+  }) : null;
   model = new WallModel({
+    store,
+    player,
+    videos: player ? new VideoLibrary({ prefs, store, version: app.getVersion() }) : null,
     prefs,
     platform,
     decode,
     thumbnail,
     service: new WallpaperService({ systemLocale, decode, userAgent: `iWallPeek/${app.getVersion()}` }),
-    store: new ImageStore(path.join(userData, 'Wallpapers'), { decode }),
     onChange: broadcast
   });
 
@@ -103,10 +112,10 @@ function trayImage() {
 
 function createTray() {
   tray = new Tray(trayImage());
-  tray.setToolTip('iWallPeek — imagens diárias');
+  tray.setToolTip('iWallPeek — plano de fundo');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Abrir iWallPeek…', click: () => showWindow() },
-    { label: 'Atualizar imagem diária', click: () => model.refreshDaily({ force: true }) },
+    { label: 'Atualizar plano de fundo', click: () => model.refreshDaily({ force: true }) },
     { type: 'separator' },
     { label: 'Sair', accelerator: process.platform === 'darwin' ? 'Command+Q' : undefined, click: quit }
   ]));
@@ -209,7 +218,7 @@ async function chooseFolder(title, buttonLabel) {
 
 const handlers = {
   'state:get': () => fullState(),
-  'source:set': (source) => isSource(source) && model.setSource(source),
+  'source:set': (source) => model.setSource(source),
   'region:set': (region) => {
     if (MARKETS.some(([code]) => code === region)) model.setRegion(region);
   },
@@ -235,11 +244,11 @@ const handlers = {
       model.changed();
     }
   },
-  'catalog:load': (source) => isSource(source) && model.loadCatalog(source),
+  'catalog:load': (source, force) => model.loadCatalog(source, Boolean(force)),
   'catalog:select': (id) => typeof id === 'string' && model.select(id),
   'catalog:move': (offset) => (offset === 1 || offset === -1) && model.move(offset),
   'image:save': async () => {
-    if (model.busy || !model.selected) return;
+    if (model.busy || !model.selected || isVideo(model.selected.source)) return;
     const folder = await chooseFolder('Salvar imagem', 'Salvar nesta pasta');
     if (folder) await model.saveSelected(folder);
   },
@@ -261,13 +270,15 @@ const handlers = {
 };
 
 for (const [channel, handler] of Object.entries(handlers)) {
-  ipcMain.handle(channel, async (_event, ...args) => {
+  ipcMain.handle(channel, async (event, ...args) => {
+    if (event.sender !== mainWindow?.webContents) return;
     await handler(...args);
     return fullState();
   });
 }
 
 app.on('before-quit', () => {
+  model?.player?.stop();
   isQuitting = true;
 });
 

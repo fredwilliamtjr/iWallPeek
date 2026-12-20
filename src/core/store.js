@@ -8,6 +8,7 @@ const { validateImage, imageExtension, invalid, MAX_IMAGE_BYTES } = require('./s
 // Porta de ImageStore e Exporter (WallpaperService.swift / Library.swift).
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_VIDEO_BYTES = 80 * 1024 * 1024;
 const CACHE_BUDGET = 500 * 1024 * 1024;
 
 function isSymlink(target) {
@@ -38,19 +39,19 @@ class ImageStore {
     return file;
   }
 
-  static isCacheName(name) {
+  static isCacheName(name, video = false) {
     if (typeof name !== 'string' || name !== path.basename(name)) return false;
     const ext = path.extname(name).slice(1);
-    return ['jpg', 'png'].includes(ext) && UUID_RE.test(path.basename(name, `.${ext}`));
+    return (video ? ['mp4', 'webm'] : ['jpg', 'png']).includes(ext) && UUID_RE.test(path.basename(name, `.${ext}`));
   }
 
   // Devolve o caminho se o nome for um arquivo de cache legítimo; senão null.
-  validFile(name) {
-    if (!ImageStore.isCacheName(name)) return null;
+  validFile(name, video = false) {
+    if (!ImageStore.isCacheName(name, video)) return null;
     const file = path.join(this.root, name);
     try {
       const stats = fs.lstatSync(file);
-      if (!stats.isFile() || stats.size > MAX_IMAGE_BYTES) return null;
+      if (!stats.isFile() || stats.size > (video ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES)) return null;
     } catch {
       return null;
     }
@@ -64,7 +65,7 @@ class ImageStore {
     const entries = [];
     // Só arquivos regulares com nome UUID criados pelo app; o resto é ignorado.
     for (const name of fs.readdirSync(this.root)) {
-      if (!ImageStore.isCacheName(name)) continue;
+      if (!ImageStore.isCacheName(name) && !ImageStore.isCacheName(name, true)) continue;
       const file = path.join(this.root, name);
       const stats = fs.lstatSync(file);
       if (!stats.isFile()) continue;
@@ -105,4 +106,4 @@ function exportImage(data, image, folder, decode) {
   return destination;
 }
 
-module.exports = { ImageStore, exportImage, CACHE_BUDGET };
+module.exports = { MAX_VIDEO_BYTES, ImageStore, exportImage, CACHE_BUDGET };

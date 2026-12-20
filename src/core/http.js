@@ -7,8 +7,8 @@ const { validateURL, invalid } = require('./safety');
 const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 90000;
 
-async function safeGet(address, limit, { fetchImpl = globalThis.fetch, userAgent = 'iWallPeek' } = {}) {
-  let url = validateURL(address);
+async function safeGet(address, limit, { fetchImpl = globalThis.fetch, userAgent = 'iWallPeek', validate = validateURL } = {}) {
+  let url = validate(address);
   const signal = AbortSignal.timeout(TIMEOUT_MS);
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
@@ -33,7 +33,7 @@ async function safeGet(address, limit, { fetchImpl = globalThis.fetch, userAgent
       await response.body?.cancel?.();
       if (!location) throw invalid('O serviço não retornou uma resposta válida.');
       // Redirecionamento para fora da lista é recusado antes de qualquer conexão.
-      url = validateURL(new URL(location, url));
+      url = validate(new URL(location, url));
       continue;
     }
 
@@ -59,7 +59,7 @@ async function safeGet(address, limit, { fetchImpl = globalThis.fetch, userAgent
         await reader.cancel();
         throw invalid('Download excede o limite permitido.');
       }
-      chunks.push(Buffer.from(value));
+      chunks.push(value);
     }
     return Buffer.concat(chunks, total);
   }

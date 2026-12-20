@@ -5,6 +5,32 @@ com janela de configurações em português e acesso pelo ícone perto do relóg
 Roda no **macOS**, no **Windows** e no **Linux (Ubuntu)** — a partir da 0.3.0 o app
 é feito em Electron, a mesma tecnologia do [IRustPeek](https://github.com/fredwilliamtjr/IRustPeek).
 
+## Vídeos no macOS
+
+A partir da versão 0.4.0, abra **NASA** ou **Wikimedia** na barra lateral para
+ver a prévia sem som. Em **NASA**, a primeira opção é a aurora austral vista da
+Estação Espacial. Clique em **Usar como plano de fundo** para manter a escolha
+até a próxima troca diária. Em **Plano de fundo**, escolha **Alternar Wikimedia
+e NASA** para intercalar as fontes a cada dia. Para voltar à imagem estática,
+selecione Bing ou Windows Spotlight e clique em **Atualizar e aplicar**.
+
+O vídeo toca em loop, com recorte central para preencher cada monitor, em todas
+as mesas. O app precisa continuar aberto na barra de menus. Ao bloquear ou
+suspender o Mac, a reprodução pausa. A tela de bloqueio mantém a imagem do
+sistema. Ao sair do app, a imagem estática volta a aparecer. O autossalvamento
+em pasta continua exclusivo das imagens. Windows e Linux continuam com imagens.
+
+- **NASA** usa uma seleção de cinco MP4 em Full HD, baixados diretamente do acervo
+  científico. [Aurora austral](https://science.nasa.gov/svs/aurora-australis-as-seen-from-iss/),
+  [Júpiter](https://science.nasa.gov/asset/hubble/jupiter-globe-rotation-loop/),
+  [disco de acreção e órbita](https://science.nasa.gov/svs/black-hole-accretion-disk-visualization/)
+  e [Apollo 11](https://science.nasa.gov/svs/a-new-look-at-the-apollo-11-landing-site/).
+- **Wikimedia Commons** consulta a [API de vídeos](https://www.mediawiki.org/wiki/Extension:TimedMediaHandler/API)
+  para buscar destaques e paisagens por tema diário. Filtra WebM horizontais,
+  de 5 a 60 segundos, Full HD até 4K, marcados como CC0 ou domínio público.
+- O cache é compartilhado com as imagens. Cada vídeo ocupa até 80 MiB.
+  A prévia baixa apenas a seleção. O vídeo já aplicado pode ser retomado offline.
+
 ## Instalar
 
 Baixe o pacote da sua plataforma na [página de versões](https://github.com/fredwilliamtjr/iWallPeek/releases):
@@ -94,7 +120,7 @@ pre-release com todos os pacotes e o `SHA256SUMS.txt`.
 
 ## Segurança e privacidade
 
-HTTPS e lista permitida de domínios Microsoft, inclusive em cada redirecionamento;
+HTTPS com listas separadas para Microsoft, Wikimedia e NASA, inclusive em cada redirecionamento,
 sem cookies/cache persistente; metadados limitados a 2 MiB e imagens a 25 MiB;
 validação JPEG/PNG (cabeçalho e decodificação real) e até 50 milhões de pixels.
 Cache com nomes UUID e proteção contra links simbólicos. Exportação com nomes

@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { SOURCES, SOURCE_TITLES, day } = require('./service');
+const { isVideo } = require('./videos');
 const { exportImage } = require('./store');
 const { validateImage, invalid } = require('./safety');
 
@@ -13,7 +14,7 @@ const NO_FOLDER = 'Nenhuma pasta selecionada';
 const errorText = (error) => (error && error.message) || String(error);
 
 class WallModel {
-  constructor({ prefs, service, store, platform, thumbnail, decode, onChange }) {
+  constructor({ prefs, service, store, platform, videos, player, thumbnail, decode, onChange }) {
     this.prefs = prefs;
     this.service = service;
     this.store = store;
@@ -22,7 +23,10 @@ class WallModel {
     this.decode = decode;
     this.onChange = onChange || (() => {});
 
-    this.source = SOURCES.includes(prefs.string('source')) ? prefs.string('source') : 'bing';
+    this.videos = videos;
+    this.player = player;
+    this.currentVideo = null;
+    this.source = this.supports(prefs.string('source')) ? prefs.string('source') : 'bing';
     this.region = prefs.string('bingRegion', 'auto');
     this.allSpaces = prefs.has('allSpaces') ? prefs.bool('allSpaces') : true;
     const days = prefs.get('retention');
@@ -59,6 +63,18 @@ class WallModel {
 
   // ---------- estado ----------
 
+  supports(source) {
+    return SOURCES.includes(source) || Boolean(this.player && (isVideo(source) || source === 'alternate'));
+  }
+
+  get videoMode() {
+    return isVideo(this.source) || this.source === 'alternate';
+  }
+
+  get activeFile() {
+    return this.currentVideo ? this.videos.file(this.currentVideo) : this.currentPath;
+  }
+
   folder(source) {
     return this.prefs.string(`folder.${source}`, '');
   }
@@ -79,17 +95,19 @@ class WallModel {
       folderSpotlight: this.folder('spotlight') || NO_FOLDER,
       hasFolderBing: Boolean(this.folder('bing')),
       hasFolderSpotlight: Boolean(this.folder('spotlight')),
-      catalog: this.catalog.map(({ id, title, date, source }) => ({ id, title, date, source })),
+      catalog: this.catalog.map(({ id, title, date, source, duration, credit }) => ({ id, title, date, source, duration, credit })),
       catalogSource: this.catalogSource,
       selectedID: this.selectedID,
       selectedTitle: this.selected?.title || null,
       preview: this.preview,
       busy: this.busy,
       status: this.status,
-      currentTitle: this.currentTitle,
-      currentSource: this.currentSource,
+      supportsVideo: Boolean(this.player),
+      currentVideo: this.currentVideo && this.videos.preview(this.currentVideo),
+      currentTitle: this.currentVideo?.title || this.currentTitle,
+      currentSource: this.currentVideo?.source || this.currentSource,
       currentPreview: this.currentPreview,
-      spaceStatus: this.spaceStatus
+      spaceStatus: this.currentVideo ? 'Vídeo sem som em todas as mesas e monitores.' : this.spaceStatus
     };
   }
 
@@ -123,7 +141,7 @@ class WallModel {
   // ---------- preferências ----------
 
   setSource(source) {
-    if (!SOURCES.includes(source) || this.busy) return;
+    if (!this.supports(source) || this.busy) return;
     this.source = source;
     this.prefs.set('source', source);
     this.changed();
@@ -181,9 +199,13 @@ class WallModel {
     const saved = this.store.save(data);
     this.records = this.records.filter((record) => record.image.id !== image.id);
     this.records.unshift({ image, filename: path.basename(saved) });
-    this.store.prune(this.currentPath || saved, this.retention, [saved]);
+    this.prune(saved);
     this.persistLibrary();
     return { file: saved, data };
+  }
+
+  prune(extra) {
+    this.store.prune(this.currentPath, this.retention, [this.activeFile, extra]);
   }
 
   persistLibrary() {
@@ -200,7 +222,45 @@ class WallModel {
 
   // ---------- histórico ----------
 
-  loadCatalog(source) {
+  async previewVideo(item) {
+    this.status = `Carregando ${item.title}…`;
+    this.changed();
+    const file = await this.videos.cache(item);
+    this.prune(file);
+    this.preview = this.videos.preview(item);
+    this.status = 'Prévia sem som. O plano de fundo só muda ao aplicar.';
+  }
+
+  loadVideoCatalog(source, force) {
+    return this.run(async () => {
+      this.catalogSource = source;
+      this.catalog = [];
+      this.selectedID = null;
+      this.preview = null;
+      this.status = 'Buscando vídeos…';
+      this.changed();
+      let warning;
+      try {
+        this.catalog = await this.videos.catalog(source, force);
+      } catch (error) {
+        warning = errorText(error);
+        this.catalog = this.videos.list(source).filter((item) => this.videos.file(item));
+      }
+      const remembered = this.prefs.string(`videos.last.${source}`);
+      const selected = this.catalog.find((item) => item.id === remembered)
+        || this.catalog[0];
+      this.selectedID = selected?.id || null;
+      try {
+        if (selected) await this.previewVideo(selected);
+        if (warning) this.status = warning;
+      } catch (error) {
+        this.status = `Erro na prévia: ${errorText(error)}`;
+      }
+    });
+  }
+
+  loadCatalog(source, force = false) {
+    if (this.player && isVideo(source)) return this.loadVideoCatalog(source, force);
     if (!SOURCES.includes(source)) return Promise.resolve(false);
     return this.run(async () => {
       this.status = `Buscando histórico de ${SOURCE_TITLES[source]}…`;
@@ -239,6 +299,7 @@ class WallModel {
     this.preview = null;
     return this.run(async () => {
       try {
+        if (isVideo(image.source)) return await this.previewVideo(image);
         const { data } = await this.cached(image);
         this.preview = this.safeThumbnail(data);
         this.status = image.title;
@@ -257,7 +318,7 @@ class WallModel {
 
   saveSelected(folder) {
     const image = this.selected;
-    if (!image || !folder) return Promise.resolve(false);
+    if (!image || isVideo(image.source) || !folder) return Promise.resolve(false);
     return this.run(async () => {
       try {
         const { data } = await this.cached(image);
@@ -277,6 +338,8 @@ class WallModel {
 
   async apply(image, file, data) {
     const result = await this.platform.apply(file, { allSpaces: this.allSpaces });
+    this.player?.stop();
+    this.currentVideo = null;
     this.currentPath = file;
     this.currentTitle = image.title;
     this.currentPreview = this.safeThumbnail(data);
@@ -292,11 +355,76 @@ class WallModel {
     this.persistLibrary();
   }
 
+  async playVideo(item, mode) {
+    const file = await this.videos.cache(item);
+    this.prune(file);
+    await this.player.play(file);
+    this.currentVideo = item;
+    this.source = mode;
+    this.prefs.set('source', mode);
+    this.prefs.set('videos.active', item.source);
+    this.prefs.set(`videos.last.${item.source}`, item.id);
+    this.prefs.set('applied.v2', this.dailyKey(mode));
+    this.status = 'Vídeo aplicado como plano de fundo.';
+  }
+
+  async refreshVideo(force) {
+    const mode = this.source;
+    const sameDay = this.prefs.string('applied.v2') === this.dailyKey(mode);
+    const last = this.prefs.string('videos.active');
+    const restore = sameDay && !force;
+    if (restore && this.currentVideo && this.player.active() && this.activeFile) return;
+    const source = mode === 'alternate'
+      ? (restore && isVideo(last) ? last : last === 'nasa' ? 'wikimedia' : 'nasa')
+      : mode;
+    this.status = 'Carregando vídeo do dia…';
+    this.changed();
+    const lastId = this.prefs.string(`videos.last.${source}`);
+    const previous = this.videos.list(source).find((item) => item.id === lastId);
+    try {
+      if (restore && previous && this.videos.file(previous)) {
+        await this.playVideo(previous, mode);
+        return;
+      }
+      const items = await this.videos.catalog(source);
+      const index = items.findIndex((item) => item.id === lastId);
+      const start = restore && index >= 0 ? index : (index + 1) % items.length;
+      // Não dispare o download do catálogo inteiro se a rede estiver indisponível.
+      const errors = [];
+      const order = [...items.slice(start), ...items.slice(0, start)];
+      const candidates = order.filter((item) => restore || item.id !== lastId || items.length === 1);
+      for (const item of candidates.slice(0, 2)) {
+        try {
+          await this.playVideo(item, mode);
+          return errors.join('\n');
+        } catch (error) {
+          errors.push(`${item.title}: ${errorText(error)}`);
+        }
+      }
+      throw invalid(errors.join('\n') || 'Nenhum vídeo disponível.');
+    } catch (error) {
+      // Na inicialização offline, retoma o último vídeo sem marcar o dia como atualizado.
+      if (!this.player.active() && isVideo(last) && (mode === last || mode === 'alternate')) {
+        const saved = this.videos.list(last).find((item) => item.id === this.prefs.string(`videos.last.${last}`));
+        const file = this.videos.file(saved);
+        if (file) {
+          await this.player.play(file);
+          this.currentVideo = saved;
+        }
+      }
+      throw error;
+    }
+  }
+
   applySelected() {
     const image = this.selected;
     if (!image) return Promise.resolve(false);
     return this.run(async () => {
       try {
+        if (isVideo(image.source)) {
+          await this.playVideo(image, image.source);
+          return;
+        }
         const { file, data } = await this.cached(image);
         await this.apply(image, file, data);
         // Mantém esta imagem do histórico até amanhã; navegar sozinho nunca troca o fundo.
@@ -317,6 +445,14 @@ class WallModel {
     return this.run(async () => {
       const failures = [];
       const wallpaperSource = this.source;
+      if (this.videoMode && !exportOnly) {
+        try {
+          const warning = await this.refreshVideo(force);
+          if (warning) failures.push(warning);
+        } catch (error) {
+          failures.push(`Vídeo: ${errorText(error)}`);
+        }
+      }
       for (const source of SOURCES) {
         if (exportOnly && source !== exportOnly) continue;
         const autosave = source === 'bing' ? this.autoBing : this.autoSpotlight;
@@ -357,7 +493,7 @@ class WallModel {
 
   // Reaplica na mesa ativa quando a configuração global não pôde ser usada (macOS).
   async reapplyToActiveSpace() {
-    if (!this.allSpaces || this.busy || !this.currentPath || !this.platform.supportsSpaces) return;
+    if (this.currentVideo || !this.allSpaces || this.busy || !this.currentPath || !this.platform.supportsSpaces) return;
     if (!(this.prefs.bool('needsSpaceFallback') || this.platform.needsReapply())) return;
     try {
       validateImage(fs.readFileSync(this.currentPath), this.decode);
@@ -369,7 +505,7 @@ class WallModel {
   }
 
   applyCurrentToSpaces() {
-    if (!this.currentPath) return Promise.resolve(false);
+    if (this.currentVideo || !this.currentPath) return Promise.resolve(false);
     return this.run(async () => {
       try {
         const result = await this.platform.apply(this.currentPath, { allSpaces: this.allSpaces });
